@@ -1,15 +1,17 @@
-"""Оценка эссе по рубрике: валидация входа, вызов LLM, проверка ответа.
+"""Оценка эссе по рубрике: валидация входа, анализ, проверка ответа, статус.
 
 Ключевая гарантия: каждая ошибка в итоговом ответе содержит
 ``exact_quote`` — точную подстроку присланного текста. Выдуманные цитаты
-исправляются (ближайший реальный фрагмент) либо заменяются реальным
-предложением из эссе.
+исправляются (ближайший реальный фрагмент) либо отбрасываются и
+заменяются замечанием встроенного анализатора по реальному тексту.
 """
 from __future__ import annotations
 
-from typing import Any, Dict, List, Tuple
+import hashlib
+import time
+from typing import Any, Dict, List, Optional, Tuple
 
-from . import mock_llm
+from . import llm_client, mock_llm
 from .nlp_utils import (
     Span,
     count_words,
@@ -20,6 +22,8 @@ from .nlp_utils import (
 
 MAX_WORDS = 500
 MIN_WORDS = 5
+SHORT_ANSWER_WORDS = 35
+LOW_CONFIDENCE = 70
 MAX_CRITERIA = 6
 SUPPORTED_LANGUAGES = ("ru", "kk")
 N_STRENGTHS = 2
@@ -56,7 +60,7 @@ class EvaluationError(Exception):
         self.status_code = status_code
 
 
-def _normalize_rubric(rubric: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+def normalize_rubric(rubric: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     if not rubric:
         raise EvaluationError("Добавьте хотя бы один критерий оценивания.")
     if len(rubric) > MAX_CRITERIA:
@@ -76,21 +80,32 @@ def _normalize_rubric(rubric: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     return result
 
 
-def _verify_errors(text: str, raw_errors: List[Dict[str, Any]], lang: str) -> Tuple[List[Dict[str, Any]], int]:
-    """Проверяет цитаты; возвращает (ошибки, сколько цитат пришлось исправить)."""
+def _overlaps(a: Span, b: Span) -> bool:
+    return a.start < b.end and b.start < a.end
+
+
+def _verify_errors(
+    text: str,
+    raw_errors: List[Dict[str, Any]],
+    base_errors: List[Dict[str, Any]],
+    lang: str,
+) -> Tuple[List[Dict[str, Any]], int]:
+    """Проверяет цитаты. Возвращает (ровно N_ERRORS ошибок, сколько цитат пришлось исправить/заменить).
+
+    Ошибка, чью цитату не удалось найти в тексте, отбрасывается целиком
+    (иначе пояснение не соответствовало бы цитате) и заменяется замечанием
+    из ``base_errors`` — встроенного анализатора — либо нейтральным заполнителем.
+    """
     verified: List[Dict[str, Any]] = []
     used: List[Span] = []
     corrected = 0
 
-    for item in raw_errors:
+    def add(item: Dict[str, Any]) -> bool:
+        nonlocal corrected
         original = item.get("exact_quote", "")
-        span = resolve_quote(text, original)
-        if span is not None and any(span.start < u.end and u.start < span.end for u in used):
-            span = None  # дубль/пересечение с уже использованной цитатой
-        if span is None:
-            span = fallback_span(text, used)
-        if span is None:
-            continue
+        span = resolve_quote(text, original) if isinstance(original, str) else None
+        if span is None or any(_overlaps(span, u) for u in used):
+            return False
         if span.text != original:
             corrected += 1
         used.append(span)
@@ -101,10 +116,19 @@ def _verify_errors(text: str, raw_errors: List[Dict[str, Any]], lang: str) -> Tu
             "suggestion": str(item.get("suggestion", "")),
             "start": span.start,
             "end": span.end,
-            "verified": text[span.start:span.end] == span.text and span.text in text,
+            "verified": text[span.start:span.end] == span.text,
         })
+        return True
 
-    # добираем до N_ERRORS, если LLM вернула меньше
+    for item in raw_errors:
+        if len(verified) >= N_ERRORS:
+            break
+        if not add(item):
+            corrected += 1
+    for item in base_errors:
+        if len(verified) >= N_ERRORS:
+            break
+        add(item)
     while len(verified) < N_ERRORS:
         span = fallback_span(text, used)
         if span is None:
@@ -117,14 +141,38 @@ def _verify_errors(text: str, raw_errors: List[Dict[str, Any]], lang: str) -> Tu
             "suggestion": sugg, "start": span.start, "end": span.end, "verified": True,
         })
 
-    verified = verified[:N_ERRORS]
     verified.sort(key=lambda e: e["start"])
     return verified, corrected
 
 
-async def evaluate_essay(text: str, language: str, rubric: List[Dict[str, Any]]) -> Dict[str, Any]:
-    if language not in SUPPORTED_LANGUAGES:
-        raise EvaluationError("Язык должен быть «kk» (казахский) или «ru» (русский).")
+def _merge_llm(base: Dict[str, Any], llm: Dict[str, Any]) -> Dict[str, Any]:
+    """Накладывает валидные поля ответа внешней LLM на результат встроенного анализатора."""
+    merged = dict(base)
+    by_name = {s["criterion"].strip().lower(): s for s in llm.get("scores", [])}
+    scores = []
+    for s in base["scores"]:
+        o = by_name.get(s["criterion"].strip().lower())
+        scores.append(dict(s, score=o["score"], comment=o["comment"] or s["comment"]) if o else s)
+    merged["scores"] = scores
+    if llm.get("strengths"):
+        merged["strengths"] = (llm["strengths"] + base["strengths"])[:N_STRENGTHS]
+    if llm.get("errors"):
+        merged["errors"] = llm["errors"]
+        merged["base_errors"] = base["errors"]
+    if llm.get("confidence") is not None:
+        merged["confidence"] = llm["confidence"]
+    return merged
+
+
+async def evaluate_essay(
+    text: str,
+    language: str,
+    rubric: List[Dict[str, Any]],
+    *,
+    llm: Optional[llm_client.LLMSettings] = None,
+    title: Optional[str] = None,
+) -> Dict[str, Any]:
+    started = time.perf_counter()
 
     text = (text or "").replace("\r\n", "\n").replace("\r", "\n").strip()
     if not text:
@@ -135,14 +183,32 @@ async def evaluate_essay(text: str, language: str, rubric: List[Dict[str, Any]])
     if words < MIN_WORDS:
         raise EvaluationError(f"Текст слишком короткий: нужно минимум {MIN_WORDS} слов (сейчас — {words}).")
 
-    rubric = _normalize_rubric(rubric)
+    hint = detect_language_hint(text)
+    if language == "auto":
+        language = hint or "ru"
+    if language not in SUPPORTED_LANGUAGES:
+        raise EvaluationError("Язык должен быть «kk» (казахский) или «ru» (русский).")
+
+    rubric = normalize_rubric(rubric)
 
     try:
         raw = await mock_llm.generate(text, language, rubric)
-    except Exception as exc:  # настоящая LLM может упасть по сети/квоте
-        raise EvaluationError("Сервис ИИ временно недоступен. Повторите попытку.", 503) from exc
+    except Exception as exc:
+        raise EvaluationError("Встроенный анализатор временно недоступен. Повторите попытку.", 503) from exc
 
-    errors, corrected = _verify_errors(text, list(raw.get("errors", [])), language)
+    warnings: List[str] = []
+    engine = "builtin"
+    if llm is not None:
+        try:
+            llm_raw = await llm_client.analyze(llm, text, language, rubric)
+            raw = _merge_llm(raw, llm_raw)
+            engine = f"llm:{llm.label}"
+        except llm_client.LLMError as exc:
+            warnings.append(f"Внешний LLM недоступен ({exc}) — использован встроенный анализатор.")
+
+    errors, corrected = _verify_errors(
+        text, list(raw.get("errors", [])), list(raw.get("base_errors", raw.get("errors", []))), language
+    )
 
     strengths = [str(s) for s in raw.get("strengths", []) if str(s).strip()][:N_STRENGTHS]
     for filler in FILLER_STRENGTHS[language]:
@@ -151,12 +217,14 @@ async def evaluate_essay(text: str, language: str, rubric: List[Dict[str, Any]])
         if filler not in strengths:
             strengths.append(filler)
 
-    # баллы: только по рубрике пользователя, в допустимых пределах
     by_name = {s["criterion"]: s for s in raw.get("scores", [])}
     scores = []
     for crit in rubric:
         s = by_name.get(crit["name"], {})
-        value = float(s.get("score", 0.0))
+        try:
+            value = float(s.get("score", 0.0))
+        except (TypeError, ValueError):
+            value = 0.0
         scores.append({
             "criterion": crit["name"],
             "score": max(0.0, min(crit["max_score"], value)),
@@ -168,20 +236,26 @@ async def evaluate_essay(text: str, language: str, rubric: List[Dict[str, Any]])
     max_total = round(sum(s["max_score"] for s in scores), 2)
 
     confidence = int(raw.get("confidence", 70))
-    warnings: List[str] = []
-    hint = detect_language_hint(text)
+    reasons: List[str] = []
     if hint is not None and hint != language:
-        warnings.append(LANG_WARNINGS["ru"]["kk_text" if hint == "kk" else "ru_text"]
-                        if language == "ru" else
-                        LANG_WARNINGS["kk"]["kk_text" if hint == "kk" else "ru_text"])
+        warnings.append(LANG_WARNINGS["ru"]["kk_text" if hint == "kk" else "ru_text"])
         confidence -= 15
+        reasons.append("Язык работы не совпадает с выбранным")
     if corrected:
         confidence -= 2 * min(corrected, 3)
     confidence = max(30, min(99, confidence))
 
+    if words < SHORT_ANSWER_WORDS:
+        reasons.insert(0, f"Слишком короткий ответ ({words} сл., менее {SHORT_ANSWER_WORDS}) — требует ручной проверки")
+    if confidence < LOW_CONFIDENCE:
+        reasons.append(f"Низкая уверенность ИИ ({confidence}%)")
+
     return {
+        "work_id": "W-" + hashlib.md5(text.encode("utf-8")).hexdigest()[:6].upper(),
+        "title": (title or "").strip()[:120] or None,
         "text": text,
         "language": language,
+        "detected_language": hint or language,
         "word_count": words,
         "total_score": total,
         "max_total": max_total,
@@ -192,5 +266,10 @@ async def evaluate_essay(text: str, language: str, rubric: List[Dict[str, Any]])
         "errors": errors,
         "quotes_corrected": corrected,
         "warnings": warnings,
-        "model": raw.get("model", mock_llm.MODEL_NAME),
+        "needs_review": bool(reasons),
+        "review_reasons": reasons,
+        "status": "manual_review" if reasons else "recommended",
+        "engine": engine,
+        "model": raw.get("model", mock_llm.MODEL_NAME) if engine == "builtin" else llm.label,  # type: ignore[union-attr]
+        "processing_ms": int((time.perf_counter() - started) * 1000),
     }

@@ -78,18 +78,27 @@ def _ends_with_abbreviation(sentence: str) -> bool:
     return bool(words) and len(words[-1]) <= 1 and not words[-1].isdigit()
 
 
-def detect_language_hint(text: str) -> Optional[str]:
-    """Грубая эвристика: 'kk', если много казахских букв, иначе 'ru'.
+KK_STOPWORDS = {
+    "және", "бұл", "үшін", "болып", "емес", "деген", "сондықтан", "мысалы",
+    "яғни", "бірақ", "өйткені", "себебі", "сонымен", "қазақ", "болады",
+    "керек", "мен", "бір", "деп", "ол", "де", "да",
+}
+_KK_STRONG_STOPWORDS = KK_STOPWORDS - {"де", "да", "ол", "мен"}
 
-    Возвращает None, если в тексте мало букв для вывода.
-    """
+
+def detect_language_hint(text: str) -> Optional[str]:
+    """Грубая эвристика: 'kk' или 'ru'; None, если данных мало или алфавит не кириллица."""
     letters = [c for c in text if c.isalpha()]
-    if len(letters) < 40:
+    if len(letters) < 15:
         return None
-    ratio = sum(1 for c in letters if c in KK_ONLY_LETTERS) / len(letters)
-    if ratio >= 0.03:
+    cyrillic = sum(1 for c in letters if "\u0400" <= c <= "\u04ff")
+    if cyrillic < len(letters) * 0.5:
+        return None
+    kk_letters = sum(1 for c in letters if c in KK_ONLY_LETTERS)
+    stop = len(set(tokenize(text)) & _KK_STRONG_STOPWORDS)
+    if kk_letters / len(letters) >= 0.02 or stop >= 2:
         return "kk"
-    if ratio <= 0.004:
+    if kk_letters == 0 and stop == 0:
         return "ru"
     return None
 

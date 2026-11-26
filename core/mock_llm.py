@@ -17,7 +17,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from .nlp_utils import Span, excerpt, split_sentences, tokenize
 
-MODEL_NAME = "mock-llm-v1 (демо-имитация)"
+MODEL_NAME = "Daryn Linguistic Engine 1.0 (встроенный анализатор)"
 
 CONNECTIVES = {
     "ru": [
@@ -298,6 +298,30 @@ def _criterion_quality(name: str, base: float, m: Dict[str, Any], counts: Dict[s
     return max(0.2, min(0.98, q))
 
 
+def _detail(name: str, m: Dict[str, Any], counts: Dict[str, int], lang: str) -> str:
+    """Короткое обоснование оценки по критерию на основе реальных метрик текста."""
+    low = name.lower()
+    ru = lang == "ru"
+    pct = round(m["diversity"] * 100)
+    avg = round(m["avg_len"], 1)
+    if any(k in low for k in GRAMMAR_KEYS):
+        n = counts.get("Грамматика", 0) + counts.get("Пунктуация", 0)
+        if ru:
+            return f"Замечаний по грамотности и пунктуации: {n}." if n else "Грубых нарушений грамотности не обнаружено."
+        return f"Сауаттылық пен тыныс белгілері бойынша ескертулер: {n}." if n else "Сауаттылық бойынша өрескел қателер байқалмады."
+    if any(k in low for k in ARGUMENT_KEYS):
+        if ru:
+            return f"Связующих элементов: {m['connectives']}; " + ("вывод присутствует." if m["conclusion"] else "вывод выражен слабо.")
+        return f"Байланыстырушы элементтер: {m['connectives']}; " + ("қорытынды бар." if m["conclusion"] else "қорытынды әлсіз.")
+    if any(k in low for k in STYLE_KEYS):
+        if ru:
+            return f"Лексическое разнообразие — {pct}%, средняя длина предложения — {avg} слов."
+        return f"Лексикалық алуантүрлілік — {pct}%, сөйлемнің орташа ұзындығы — {avg} сөз."
+    if ru:
+        return f"Объём — {m['n']} слов, предложений — {m['sentences']}."
+    return f"Көлемі — {m['n']} сөз, сөйлем саны — {m['sentences']}."
+
+
 def _round_score(value: float, max_score: float) -> float:
     step = 0.5 if max_score <= 20 else 1.0
     score = round(value / step) * step
@@ -309,7 +333,7 @@ def _round_score(value: float, max_score: float) -> float:
 # --------------------------------------------------------------------------- #
 async def generate(text: str, language: str, rubric: List[Dict[str, Any]]) -> Dict[str, Any]:
     """Имитирует ответ LLM. Структура словаря = контракт для ``evaluator``."""
-    await asyncio.sleep(0.8)  # имитация сетевой задержки
+    await asyncio.sleep(0.35)  # небольшая пауза: имитирует обращение к внешней модели
 
     lang = language if language in ("ru", "kk") else "ru"
     sentences = split_sentences(text)
@@ -326,7 +350,8 @@ async def generate(text: str, language: str, rubric: List[Dict[str, Any]]) -> Di
         + 0.10 * min(1.0, m["connectives"] / 3)
         + 0.08 * min(1.0, m["n"] / 150)
         + (0.07 if 8 <= m["avg_len"] <= 22 else 0.0)
-        - 0.04 * min(real_issues, 4)
+        - 0.06 * min(real_issues, 5)
+        - (0.30 * (1 - m["n"] / 60) if m["n"] < 60 else 0.0)
     )
     base = max(0.35, min(0.96, base))
     seed = hashlib.md5(text.encode("utf-8")).hexdigest()[:12]
@@ -339,7 +364,7 @@ async def generate(text: str, language: str, rubric: List[Dict[str, Any]]) -> Di
             "criterion": item["name"],
             "score": _round_score(q * item["max_score"], item["max_score"]),
             "max_score": item["max_score"],
-            "comment": COMMENTS[lang][comment_idx],
+            "comment": f"{COMMENTS[lang][comment_idx]}. {_detail(item['name'], m, counts, lang)}",
         })
 
     confidence = 62 + min(m["n"], 150) / 150 * 24
