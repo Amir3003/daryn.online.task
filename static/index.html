@@ -1,0 +1,102 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Daryn Online — ИИ-проверка эссе (MVP Demo)</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      theme: { extend: { colors: { brand: { 50: '#eef6ff', 100: '#d9eaff', 500: '#2563eb', 600: '#1d4ed8', 700: '#1e40af' } } } }
+    };
+  </script>
+  <link rel="stylesheet" href="/static/css/style.css">
+</head>
+<body class="bg-slate-50 text-slate-800 antialiased">
+
+  <header class="bg-white border-b border-slate-200">
+    <div class="max-w-7xl mx-auto px-4 sm:px-6 py-4 flex items-center justify-between gap-4">
+      <div class="flex items-center gap-3">
+        <div class="h-10 w-10 rounded-xl bg-brand-500 text-white grid place-items-center font-bold text-lg">D</div>
+        <div>
+          <h1 class="text-lg sm:text-xl font-semibold leading-tight">Daryn Online — ИИ-проверка эссе <span class="text-brand-500">(MVP Demo)</span></h1>
+          <p class="text-xs sm:text-sm text-slate-500">Панель преподавателя · казахский и русский языки</p>
+        </div>
+      </div>
+      <span class="hidden sm:inline-flex items-center gap-2 text-xs px-3 py-1 rounded-full bg-amber-50 text-amber-700 border border-amber-200">
+        <span class="h-2 w-2 rounded-full bg-amber-500"></span> Демо-режим: имитация ИИ
+      </span>
+    </div>
+  </header>
+
+  <main class="max-w-7xl mx-auto px-4 sm:px-6 py-6 grid grid-cols-1 lg:grid-cols-2 gap-6">
+
+    <!-- ЛЕВАЯ КОЛОНКА: настройки проверки -->
+    <section class="space-y-5" aria-label="Настройки проверки">
+      <div class="card">
+        <div class="flex items-center justify-between mb-2">
+          <label for="essay" class="font-semibold">Текст эссе</label>
+          <button type="button" id="sample-btn" class="text-sm text-brand-500 hover:text-brand-700 hover:underline">Вставить пример</button>
+        </div>
+        <textarea id="essay" rows="12" class="input resize-y" placeholder="Вставьте сюда работу ученика (до 500 слов)…"></textarea>
+        <div class="mt-2 flex items-center justify-between text-sm">
+          <span id="word-counter" class="text-slate-500">0 / 500 слов</span>
+          <button type="button" id="clear-btn" class="text-slate-400 hover:text-slate-600">Очистить</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <label for="language" class="font-semibold block mb-2">Язык работы</label>
+        <select id="language" class="input">
+          <option value="ru">Русский</option>
+          <option value="kk">Казахский</option>
+        </select>
+      </div>
+
+      <div class="card">
+        <div class="flex items-center justify-between mb-3">
+          <h2 class="font-semibold">Критерии оценивания</h2>
+          <span id="rubric-total" class="text-sm text-slate-500"></span>
+        </div>
+        <div id="rubric-list" class="space-y-2"></div>
+        <button type="button" id="add-criterion" class="mt-3 text-sm font-medium text-brand-500 hover:text-brand-700">+ Добавить критерий</button>
+        <p class="text-xs text-slate-400 mt-1">До 6 критериев. Название и максимальный балл можно менять.</p>
+      </div>
+
+      <button type="button" id="evaluate-btn" class="w-full rounded-xl bg-brand-500 hover:bg-brand-600 disabled:bg-slate-300 disabled:cursor-not-allowed text-white font-semibold py-3.5 text-base shadow-sm transition">
+        Проверить работу
+      </button>
+      <div id="form-error" class="hidden rounded-lg border border-red-200 bg-red-50 text-red-700 text-sm px-4 py-3" role="alert"></div>
+    </section>
+
+    <!-- ПРАВАЯ КОЛОНКА: очередь и результаты -->
+    <section class="space-y-5" aria-label="Результаты проверки">
+
+      <div id="queue-card" class="card hidden">
+        <h2 class="font-semibold mb-3">Очередь проверок</h2>
+        <ul id="queue-list" class="divide-y divide-slate-100 text-sm"></ul>
+      </div>
+
+      <div id="empty-state" class="card text-center py-14 text-slate-500">
+        <div class="text-4xl mb-3">📝</div>
+        <p class="font-medium text-slate-700">Результаты появятся здесь</p>
+        <p class="text-sm mt-1">Вставьте эссе, настройте критерии и нажмите «Проверить работу».</p>
+      </div>
+
+      <div id="loading-state" class="card hidden text-center py-14">
+        <div class="spinner mx-auto mb-4" aria-hidden="true"></div>
+        <p class="font-medium text-slate-700" id="loading-text">Анализируем работу…</p>
+        <p class="text-sm text-slate-500 mt-1">Оцениваем по критериям и ищем конкретные места в тексте</p>
+      </div>
+
+      <div id="results" class="hidden space-y-5"></div>
+    </section>
+  </main>
+
+  <footer class="max-w-7xl mx-auto px-4 sm:px-6 pb-8 text-xs text-slate-400">
+    Daryn Online · MVP Demo. Ответы формируются имитацией LLM, цитаты проверяются на точное вхождение в текст.
+  </footer>
+
+  <script src="/static/js/app.js"></script>
+</body>
+</html>
