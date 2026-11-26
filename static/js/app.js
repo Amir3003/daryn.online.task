@@ -231,6 +231,11 @@
   /* ========================================================================
      Левая колонка: текст, счётчик, рубрика, пресеты
      ======================================================================== */
+  function autosize() {
+    var el = $('essay');
+    el.style.height = 'auto';
+    el.style.height = Math.min(el.scrollHeight + 2, 420) + 'px';
+  }
   function updateCounter() {
     var n = countWords($('essay').value);
     var bar = $('wc-bar'), hint = $('wc-hint');
@@ -331,6 +336,7 @@
     applyTemplate(p.template);
     renderPresets();
     updateCounter();
+    autosize();
     showFormError('');
     evaluate();
   }
@@ -399,7 +405,7 @@
     var r = w.result, errs = r.errors, html = '', cursor = 0;
     errs.map(function (e, i) { return { e: e, i: i }; }).sort(function (a, b) { return a.e.start - b.e.start; }).forEach(function (o) {
       if (o.e.start < cursor) return;
-      html += esc(r.text.slice(cursor, o.e.start)) + '<mark class="mk" data-err="' + o.i + '" tabindex="0" title="Ошибка ' + (o.i + 1) + '">' + esc(r.text.slice(o.e.start, o.e.end)) + '<sup>' + (o.i + 1) + '</sup></mark>';
+      html += esc(r.text.slice(cursor, o.e.start)) + '<mark class="mk" data-err="' + o.i + '" tabindex="0" aria-label="Ошибка ' + (o.i + 1) + '">' + esc(r.text.slice(o.e.start, o.e.end)) + '<sup>' + (o.i + 1) + '</sup></mark>';
       cursor = o.e.end;
     });
     html += esc(r.text.slice(cursor));
@@ -654,9 +660,9 @@
         var badge = st === 'approved' ? '<span class="badge badge-blue">' + ic('shield-check') + 'Утверждено</span>'
           : st === 'recommended' ? '<span class="badge badge-green">' + ic('check-circle') + 'Рекомендовано</span>'
           : '<span class="badge badge-amber">' + ic('alert') + 'Ручная проверка</span>';
-        return '<tr><td class="num">' + esc(r.work_id) + '</td><td class="t-title" title="' + esc(r.title || '') + '">' + esc(r.title || 'Без названия') + '</td>' +
+        return '<tr><td class="num">' + esc(r.work_id) + '</td><td class="t-title">' + esc(r.title || 'Без названия') + '</td>' +
           '<td><span class="lang-tag ' + r.language + '">' + r.language.toUpperCase() + '</span></td><td class="num right">' + r.word_count + '</td>' +
-          '<td class="num right"><b>' + fmt(total) + '</b> / ' + fmt(r.max_total) + (edited ? ' <span class="muted" title="Скорректировано преподавателем">✎</span>' : '') + '</td>' +
+          '<td class="num right"><b>' + fmt(total) + '</b> / ' + fmt(r.max_total) + (edited ? ' <span class="edit-flag">изм.</span>' : '') + '</td>' +
           '<td class="num right">' + r.confidence + '%</td><td>' + badge + '</td>' +
           '<td class="right"><button type="button" class="btn btn-ghost" style="padding:6px 12px" data-open="' + w.uid + '"><span>Открыть</span>' + ic('arrow-right') + '</button></td></tr>';
       }).join('') + '</tbody>' : '';
@@ -773,7 +779,7 @@
       return '<div class="kpi fade-in"><div class="kpi-top"><div class="kpi-title">' + esc(k.title) + '</div>' + src + '</div>' +
         '<div class="kpi-row"><div class="kpi-val">' + esc(display) + '</div>' +
         '<span class="badge ' + (ok ? 'badge-green' : 'badge-amber') + '">' + ic(ok ? 'check-circle' : 'alert') + (ok ? 'В норме' : 'Ниже нормы') + '</span></div>' +
-        '<div><div class="gauge"><i style="width:' + fill + '%"></i><span class="mark" style="left:calc(' + mark + '% - 1px)" title="Порог приёмки"></span></div>' +
+        '<div><div class="gauge"><i style="width:' + fill + '%"></i><span class="mark" style="left:calc(' + mark + '% - 1px)" data-tip="Порог приёмки" tabindex="0" aria-label="Порог приёмки"></span></div>' +
         '<div class="gauge-legend"><span>0</span><span>норма ' + esc(k.target_display) + '</span><span>' + esc(String(k.scale_max)) + '</span></div></div>' +
         '<div class="kpi-target">Порог приёмки: <b>' + esc(k.target_display) + '</b></div><div class="kpi-hint">' + esc(k.hint) +
         (k.id === 'citations' ? (quotes ? ' · в сессии подтверждено ' + verified + ' из ' + quotes : ' · пока нет проверок, значение гарантируется валидатором') : '') + '</div></div>';
@@ -830,9 +836,10 @@
     $('llm-fields').classList.toggle('is-off', !l.enabled);
     $('llm-base').placeholder = (PROVIDERS[l.provider || 'openai'] || PROVIDERS.custom).base || 'https://…/v1';
     $('llm-modal').hidden = false;
+    document.body.classList.add('modal-open');
     setTimeout(function () { $('llm-enabled').focus(); }, 30);
   }
-  function closeModal() { $('llm-modal').hidden = true; $('settings-btn').focus(); }
+  function closeModal() { $('llm-modal').hidden = true; document.body.classList.remove('modal-open'); $('settings-btn').focus(); }
   function bindModal() {
     $('settings-btn').addEventListener('click', openModal);
     $('llm-modal').addEventListener('click', function (e) { if (e.target.closest('[data-close]')) closeModal(); });
@@ -906,10 +913,11 @@
       essay.classList.remove('invalid');
       S.pendingTitle = null; S.activePreset = null;
       updateCounter();
+      autosize();
       if ($('presets').querySelector('.is-active')) renderPresets();
     });
     essay.addEventListener('keydown', function (e) { if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') { e.preventDefault(); evaluate(); } });
-    $('clear-btn').addEventListener('click', function () { essay.value = ''; S.pendingTitle = null; S.activePreset = null; renderPresets(); updateCounter(); essay.focus(); });
+    $('clear-btn').addEventListener('click', function () { essay.value = ''; S.pendingTitle = null; S.activePreset = null; renderPresets(); updateCounter(); autosize(); essay.focus(); });
 
     $('presets').addEventListener('click', function (e) {
       if (e.target.closest('#retry-presets')) { loadPresets(); return; }
@@ -991,6 +999,7 @@
     setSeg($('lang-seg'), 'ru');
     renderRubric();
     updateCounter();
+    autosize();
     updateEngine();
     updateQueueCount();
     bindEvents();
