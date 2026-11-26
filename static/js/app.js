@@ -773,16 +773,18 @@
     $('kpis').innerHTML = m.metrics.map(function (k) {
       var value = k.value, display = k.display;
       if (k.id === 'citations' && quotes) { value = verified / quotes * 100; display = (Math.round(value * 10) / 10) + '%'; }
+      display = String(display).replace(/ /g, '\u00a0');
       var ok = k.direction === 'max' ? value <= k.target : value >= k.target;
       var fill = clamp(value / k.scale_max * 100, 1, 100), mark = clamp(k.target / k.scale_max * 100, 0, 100);
-      var src = k.live ? '<span class="badge badge-blue">' + ic('sparkles') + 'Считается на лету</span>' : '<span class="badge badge-gray">Демо-значение</span>';
-      return '<div class="kpi fade-in"><div class="kpi-top"><div class="kpi-title">' + esc(k.title) + '</div>' + src + '</div>' +
+      var origin = k.live ? '<span class="badge badge-blue kpi-origin">' + ic('sparkles') + 'Считается на лету</span>' : '<span class="badge badge-gray kpi-origin">Демо-значение</span>';
+      var extra = k.id === 'citations' ? (quotes ? ' В сессии подтверждено ' + verified + ' из ' + quotes + '.' : ' Пока нет проверок: значение гарантируется валидатором.') : '';
+      return '<div class="kpi kpi-card fade-in">' + origin +
+        '<div class="kpi-title">' + esc(k.title) + '</div>' +
         '<div class="kpi-row"><div class="kpi-val">' + esc(display) + '</div>' +
-        '<span class="badge ' + (ok ? 'badge-green' : 'badge-amber') + '">' + ic(ok ? 'check-circle' : 'alert') + (ok ? 'В норме' : 'Ниже нормы') + '</span></div>' +
-        '<div><div class="gauge"><i style="width:' + fill + '%"></i><span class="mark" style="left:calc(' + mark + '% - 1px)" data-tip="Порог приёмки" tabindex="0" aria-label="Порог приёмки"></span></div>' +
+        '<span class="badge kpi-status ' + (ok ? 'badge-green' : 'badge-amber') + '">' + ic(ok ? 'check-circle' : 'alert') + (ok ? 'В норме' : 'Ниже нормы') + '</span></div>' +
+        '<div class="kpi-gauge"><div class="gauge"><i style="width:' + fill + '%"></i><span class="mark" style="left:calc(' + mark + '% - 1px)" data-tip="Порог приёмки" tabindex="0" aria-label="Порог приёмки"></span></div>' +
         '<div class="gauge-legend"><span>0</span><span>норма ' + esc(k.target_display) + '</span><span>' + esc(String(k.scale_max)) + '</span></div></div>' +
-        '<div class="kpi-target">Порог приёмки: <b>' + esc(k.target_display) + '</b></div><div class="kpi-hint">' + esc(k.hint) +
-        (k.id === 'citations' ? (quotes ? ' · в сессии подтверждено ' + verified + ' из ' + quotes : ' · пока нет проверок, значение гарантируется валидатором') : '') + '</div></div>';
+        '<div class="kpi-foot">' + esc(k.hint) + '.' + esc(extra) + '</div></div>';
     }).join('');
 
     var n = S.works.length;
